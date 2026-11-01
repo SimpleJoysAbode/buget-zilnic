@@ -148,18 +148,19 @@
       const P = d.P, ym = d.date.slice(0, 7), m = P.byMonth[ym];
       const idx = Number(d.date.slice(8, 10)) - 1;
       const cell = m && m.d[idx] ? m.d[idx] : null;
-      const exp = cell ? cell[1] : sum((d.items || []).filter(i => i.kind === 'expense').map(i => i.amount));
-      const inc = cell ? cell[0] : 0;
+      const total = kind => sum((d.items || []).filter(i => i.kind === kind && (d.known || !cell || i.pending)).map(i => i.amount));
+      const exp = total('expense') + (!d.known && cell ? cell[1] : 0);
+      const inc = total('income') + (!d.known && cell ? cell[0] : 0);
       let html = hero(T.spent, exp, `<div class="s">${esc(T.items_count((d.items || []).filter(i => i.kind !== 'income').length))}${inc ? ' · ' + esc(T.earned) + ' ' + esc(money(inc)) : ''}</div>`);
       const cards = [];
       if (m && m.elapsed > 0) {
-        const avgOthers = m.avg;
+        const dayExp = m.days.map(x => x.date === d.date ? exp : x.exp);
+        const avgOthers = sum(dayExp) / m.elapsed;
         cards.push(kpi(T.avg_day, mny(avgOthers), delta(exp, avgOthers, true) + ' <span class="dl">' + esc(T.vs_avg) + '</span>'));
-        const dayExp = m.days.map(x => x.exp);
         const sorted = dayExp.slice().sort((a, b) => b - a);
         const inRange = idx < m.elapsed;
         if (inRange && exp > 0) cards.push(kpi(T.rank_t, esc(T.rank_of(sorted.indexOf(exp) + 1, m.elapsed)), esc(T.rank_s)));
-        if (inRange && m.expense > 0) cards.push(kpi(T.share_month, pct((exp / sum(dayExp)) * 100), `${esc(money(sum(dayExp)))}`));
+        if (inRange && sum(dayExp) > 0) cards.push(kpi(T.share_month, pct((exp / sum(dayExp)) * 100), `${esc(money(sum(dayExp)))}`));
         if (inRange) {
           const mtd = sum(dayExp.slice(0, idx + 1)), pm = P.byMonth[prevMonth(ym)];
           const pmtd = pm ? sum(pm.d.slice(0, Math.min(idx + 1, pm.d.length)).map(x => x[1])) : null;
@@ -173,7 +174,7 @@
       const pos = flat.findIndex(x => x.date === d.date);
       if (flat.length && pos >= 0) {
         const from = Math.max(0, pos - 13), seg = flat.slice(from, pos + 1);
-        const vals = seg.map(x => x.exp);
+        const vals = seg.map(x => x.date === d.date ? exp : x.exp);
         html += chart(T.last14, barChart({ values: vals, hl: vals.length - 1, avg: m && m.avg, labels: [{ i: 0, text: esc(X.fmtDay(seg[0].date)) }, { i: vals.length - 1, text: esc(X.fmtDay(seg[seg.length - 1].date)) }], attr: i => `data-date="${seg[i].date}"`, aria: T.last14 }));
       }
       const items = (d.items || []).slice().sort((a, b) => b.amount - a.amount);

@@ -1,0 +1,214 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
+const vm = require('node:vm');
+const path = require('node:path');
+
+function app() {
+  const elements = new Map();
+  function element(id) {
+    if (!elements.has(id)) elements.set(id, {
+      innerHTML: '', hidden: true, value: '', dataset: {},
+      querySelector: selector => element(id + selector),
+      querySelectorAll: () => [], addEventListener() {}
+    });
+    return elements.get(id);
+  }
+  const storage = new Map();
+  const location = { pathname: '/budget/', search: '', hash: '', protocol: 'https:', origin: 'https://example.test', href: 'https://example.test/budget/', reload() { this.reloaded = true; } };
+  const context = vm.createContext({
+    console, URL, URLSearchParams, AbortController, Date, Math, Promise, Set,
+    navigator: { language: 'en', onLine: true }, location,
+    history: { replaceState(_a, _b, url) { location.replaced = url; } },
+    localStorage: { getItem: k => storage.get(k) ?? null, setItem: (k, v) => storage.set(k, v), removeItem: k => storage.delete(k) },
+    document: { getElementById: element, documentElement: {}, addEventListener() {} },
+    crypto: { randomUUID: () => 'operation-1' },
+    setTimeout: () => 1, clearTimeout() {}, confirm: () => true,
+    fetch: async () => ({ text: async () => JSON.stringify({ ok: true }) }),
+    btoa: value => Buffer.from(value, 'binary').toString('base64'),
+    atob: value => Buffer.from(value, 'base64').toString('binary'),
+  });
+  context.window = context;
+  context.addEventListener = () => {};
+  vm.runInContext(readFileSync(path.join(__dirname, '../stats.js'), 'utf8'), context);
+  const source = readFileSync(path.join(__dirname, '../app.js'), 'utf8');
+  // Expose closure actions to the harness without changing the shipped application.
+  vm.runInContext(source.replace(/  boot\(\);\n\}\)\(\);\s*$/, '  window.actions = { save, flushQueue, removeItem, openSettings, renderStats, loadDay, loadMonth, loadAll, createMonth };\n})();'), context);
+  context.__bz.S.cfg = { url: 'https://backend.test/exec', token: 'test', who: 'Tester' };
+  return { context, S: context.__bz.S, actions: context.actions, element, storage, location };
+}
+function response(data) { return { text: async () => JSON.stringify(data) }; }
+function day(amount = 0) { return { expense: { items: amount ? [{ amount, i: 0 }] : [] }, income: { items: [] } }; }
+function pending(S) { S.queue.push({ id: 'pending', date: '2026-01-01', kind: 'expense', amount: 12 }); }
+
+test('authorization errors retain pending entries instead of discarding them', async () => {
+  const { context, S, actions } = app();
+  pending(S);
+  context.fetch = async () => response({ ok: false, error: 'unauthorized' });
+  await actions.flushQueue();
+  assert.equal(S.queue.length, 1);
+  assert.equal(S.sync, 'bad');
+});
+
+test('storage failure preserves the amount and note for retry', async () => {
+  const { context, S, actions, element } = app();
+  S.expr = '12'; S.note = 'Lunch';
+  context.localStorage.setItem = () => { throw new Error('QuotaExceededError'); };
+  await actions.save();
+  assert.equal(S.queue.length, 0);
+  assert.equal(S.expr, '12');
+  assert.equal(S.note, 'Lunch');
+  assert.match(element('toast').innerHTML, /Cannot save on this phone/);
+});
+
+test('a timed-out save is queued without claiming it reached Google Sheets', async () => {
+  const { context, S, actions, element } = app();
+  S.expr = '12';
+  context.fetch = async () => { const e = new Error('timeout'); e.name = 'AbortError'; throw e; };
+  await actions.save();
+  assert.equal(S.queue.length, 1);
+  assert.match(element('toast').innerHTML, /Saved on this phone/);
+  assert.doesNotMatch(element('toast').innerHTML, /Saved to Google Sheets/);
+});
+
+test('delete stays bound to its original date and prevents duplicate requests', async () => {
+  const { context, S, actions } = app();
+  S.date = '2026-01-01';
+  S.days['2026-01-02'] = day(20);
+  let finish, deletes = 0;
+  context.fetch = async (_url, opts) => {
+    if (opts.method === 'POST') {
+      deletes++;
+      return new Promise(resolve => { finish = () => resolve(response({ ok: true, day: day() })); });
+    }
+    return response({ ok: true, index: { months: [] } });
+  };
+  const first = actions.removeItem('expense', 0, 12, 'log');
+  await actions.removeItem('expense', 0, 12, 'log');
+  S.date = '2026-01-02';
+  finish(); await first;
+  assert.equal(deletes, 1);
+  assert.equal(S.days['2026-01-01'].expense.items.length, 0);
+  assert.equal(S.days['2026-01-02'].expense.items[0].amount, 20);
+});
+
+test('disconnect removes URL setup credentials before reload', () => {
+  const { actions, element, location, storage } = app();
+  location.hash = '#s=BZ1.saved&n=Tester'; location.search = '?s=BZ1.saved';
+  storage.set('bz.cfg', 'saved');
+  actions.openSettings();
+  element('dialogRoot#discBtn').onclick();
+  assert.equal(storage.has('bz.cfg'), false);
+  assert.equal(location.replaced, '/budget/');
+  assert.equal(location.reloaded, true);
+});
+
+test('daily insights use fresh items, including income, over stale monthly totals', () => {
+  const { context } = app();
+  const B = context.BZStats.build({ lang: 'en', esc: String, money: n => `${n} RON`, eur: String, ico: () => '', today: '2026-01-01', fmtDay: String });
+  const html = B.day({ date: '2026-01-01', known: true, P: { byMonth: { '2026-01': { d: [[100, 50]], elapsed: 0 } }, months: [] }, items: [{ amount: 12, kind: 'expense' }, { amount: 200, kind: 'income' }] });
+  assert.match(html, /class="v num">12 RON/);
+  assert.match(html, /Income 200 RON/);
+  const empty = B.day({ date: '2026-01-01', known: true, P: { byMonth: { '2026-01': { d: [[100, 50]], elapsed: 0 } }, months: [] }, items: [] });
+  assert.match(empty, /class="v num">0 RON/);
+});
+
+test('successful empty statistics show an empty state instead of loading forever', () => {
+  const { S, actions, element } = app();
+  S.allAt = Date.now(); S.sv = 'total';
+  actions.renderStats();
+  assert.match(element('main').innerHTML, /No data for this period/);
+  assert.doesNotMatch(element('main').innerHTML, /skeleton/);
+});
+
+test('daily insights add pending entries to compact totals while day details are unavailable', () => {
+  const { context } = app();
+  const B = context.BZStats.build({ lang: 'en', esc: String, money: n => `${n} RON`, eur: String, ico: () => '', today: '2026-01-01', fmtDay: String });
+  const html = B.day({ date: '2026-01-01', known: false, P: { byMonth: { '2026-01': { d: [[100, 50]], elapsed: 0 } }, months: [] }, items: [{ amount: 12, kind: 'expense', pending: true }, { amount: 20, kind: 'income', pending: true }] });
+  assert.match(html, /class="v num">62 RON/);
+  assert.match(html, /Income 120 RON/);
+});
+
+test('acknowledged historical writes invalidate both statistics caches', async () => {
+  const { context, S, actions, storage } = app();
+  pending(S); S.cm['2026-01'] = { t: Date.now() }; S.months['2026-01'] = { expense: 50 };
+  context.fetch = async () => response({ ok: true, day: day(12) });
+  await actions.flushQueue();
+  assert.equal(S.queue.length, 0);
+  assert.equal(S.cm['2026-01'], undefined);
+  assert.equal(S.months['2026-01'], undefined);
+  assert.equal(JSON.parse(storage.get('bz.cm'))['2026-01'], undefined);
+});
+
+test('a delayed day read cannot undo an acknowledged save', async () => {
+  const { context, S, actions } = app();
+  S.date = '2026-01-01'; pending(S);
+  let finish;
+  context.fetch = async (url, opts) => {
+    if (opts.method === 'POST') return response({ ok: true, day: day(12) });
+    if (new URL(url).searchParams.get('action') === 'day') {
+      return new Promise(resolve => { finish = () => resolve(response({ ok: true, day: day() })); });
+    }
+    return response({ ok: true, index: { months: [] } });
+  };
+  const read = actions.loadDay(S.date);
+  await actions.flushQueue();
+  finish(); await read;
+  assert.equal(S.days[S.date].expense.items[0]?.amount, 12);
+});
+
+test('month creation refreshes the index and clears missing days in that month', async () => {
+  const { context, S, actions } = app();
+  S.date = '2026-01-01'; S.allAt = Date.now();
+  S.days[S.date] = { missing: true };
+  S.days['2026-01-02'] = { missing: true };
+  S.days['2025-12-31'] = day(5);
+  const calls = [];
+  context.fetch = async (url, opts) => {
+    const p = opts.method === 'POST' ? JSON.parse(opts.body) : Object.fromEntries(new URL(url).searchParams);
+    calls.push(p.action);
+    if (p.action === 'index') return response({ ok: true, index: { months: [] } });
+    if (p.action === 'day') return response({ ok: true, day: day() });
+    return response({ ok: true });
+  };
+  await actions.createMonth('2026-01');
+  assert.equal(S.days['2026-01-02'], undefined);
+  assert.equal(S.days['2025-12-31'].expense.items[0].amount, 5);
+  assert.ok(calls.includes('index'));
+});
+
+test('statistics requested before a save cannot overwrite the refreshed totals', async () => {
+  const { context, S, actions } = app();
+  pending(S); let finishOldStats, statsCalls = 0;
+  context.fetch = async (url, opts) => {
+    if (opts.method === 'POST') return response({ ok: true, day: day(12) });
+    const action = new URL(url).searchParams.get('action');
+    if (action === 'index') return response({ ok: true, index: { months: ['2026-01'] } });
+    statsCalls++;
+    const result = value => response({ ok: true, stats: { months: [{ month: '2026-01', d: [[0, value]], bal: [100] }] } });
+    if (statsCalls === 1) return new Promise(resolve => { finishOldStats = () => resolve(result(0)); });
+    return result(12);
+  };
+  const oldRead = actions.loadAll();
+  while (!finishOldStats) await Promise.resolve();
+  await actions.flushQueue();
+  while (S.loading.all) await Promise.resolve();
+  finishOldStats(); await oldRead;
+  assert.equal(S.cm['2026-01'].d[0][1], 12);
+});
+
+test('a delayed month detail read cannot restore totals from before a deletion', async () => {
+  const { context, S, actions } = app();
+  S.date = '2026-01-01'; let finish;
+  context.fetch = async (url, opts) => {
+    if (opts.method === 'POST') return response({ ok: true, day: day() });
+    if (new URL(url).searchParams.get('action') === 'month') {
+      return new Promise(resolve => { finish = () => resolve(response({ ok: true, month: { expense: 12 } })); });
+    }
+    return response({ ok: true, index: { months: [] } });
+  };
+  const oldRead = actions.loadMonth('2026-01');
+  await actions.removeItem('expense', 0, 12, 'log');
+  finish(); await oldRead;
+  assert.equal(S.months['2026-01'], undefined);
+});
