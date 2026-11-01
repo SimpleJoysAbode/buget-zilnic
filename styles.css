@@ -177,3 +177,54 @@ main{flex:1;padding:16px 16px calc(var(--nav-h) + var(--safe-b) + 24px)}
 .chart .bar:focus{outline:none}
 main > .eyebrow{margin-top:8px}
 .rows .row .d b.num{font-weight:700}
+
+/* Overview: a compact, touch-friendly view of the month. */
+.stats-seg button{font-size:13px;min-width:0;padding:8px 4px}
+.pulse-hero{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:20px 16px;margin:0 0 12px;border:1px solid var(--o200);border-radius:12px;background:linear-gradient(135deg,#FFF9F2,#FFE8D4)}
+.pulse-hero>div:first-child{min-width:0}
+.pulse-hero .eyebrow{color:#79340C;font-size:10px;margin-bottom:8px}
+.pulse-hero h2{font-size:17px;font-weight:400;margin:0 0 12px}
+.pulse-total{font-size:29px;font-weight:700;line-height:1.15;letter-spacing:-.04em;overflow-wrap:anywhere}
+.pulse-hero p:last-child{font-size:11px;color:#68462E;margin:6px 0 0}
+.insight-pending{display:flex;align-items:center;gap:6px;font-size:12px;color:#6B4F00;margin:0 0 12px}
+.month-ring{flex:0 0 82px;width:82px;height:82px;padding:6px;border-radius:50%;background:conic-gradient(var(--o500) var(--progress),#F3D7BD 0);transform:rotate(-90deg)}
+.month-ring>span{display:flex;width:100%;height:100%;flex-direction:column;align-items:center;justify-content:center;border-radius:50%;background:#FFF5EB;transform:rotate(90deg)}
+.month-ring b{font-size:24px;line-height:1.1}.month-ring small{font-size:10px;color:#68462E}
+.insight-card{padding:16px;margin:0 0 12px;border:1px solid var(--line);border-radius:12px;background:#fff;min-width:0}
+.insight-card h3{display:flex;align-items:center;gap:6px;font-size:15px;line-height:1.35;margin:0 0 8px;font-weight:700}
+.insight-card p,.insight-card>small{font-size:12px;line-height:1.5;color:var(--grey-900);margin:6px 0}
+.insight-pair{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.insight-pair .insight-card{padding:12px}.insight-pair h3{font-size:12px;min-height:34px;align-items:flex-start}
+.insight-pair strong{display:block;font-size:21px;line-height:1.25;overflow-wrap:anywhere}
+.insight-pair small{display:block;font-size:11px}
+.insight-good{color:#047857}.insight-warn{color:#B91C1C}
+.forecast-card{background:#19262C;color:#fff;border-color:#19262C;box-shadow:0 6px 16px #19262C15}
+.forecast-card .eyebrow{color:#FFCDA8;font-size:10px}.forecast-card>p{color:#D3DFE2}
+.forecast-total{font-size:32px;letter-spacing:-.03em;line-height:1.2;margin:12px 0 8px;overflow-wrap:anywhere}
+.scenario-control{margin-top:16px;padding-top:16px;border-top:1px solid #425157}
+.scenario-control h4{font-size:14px;margin:0 0 8px}.scenario-control label{font-size:12px;display:block;color:#E4EBED}
+.scenario-control output{font-weight:700;color:#FFCDA8;white-space:nowrap}
+.scenario-control input{display:block;width:100%;height:40px;margin:8px 0;accent-color:#FFAA72;cursor:pointer}
+.scenario-control input:focus-visible{outline:2px solid #FFAA72;outline-offset:2px;border-radius:4px}
+.scenario-result{padding:12px;background:#263B44;border-radius:8px;display:flex;flex-direction:column;gap:4px;font-size:12px;color:#E4EBED}
+.scenario-result>strong{font-size:24px;color:#FFD2B3;overflow-wrap:anywhere}
+.budget-form{display:flex;gap:8px;margin:12px 0}.budget-form input{min-width:0;flex:1}.budget-form .btn{width:auto;min-height:48px;padding:8px 14px;font-size:14px;flex-shrink:0}
+.budget-meter{height:8px;border-radius:8px;overflow:hidden;background:#EFF2F3;margin-top:16px}
+.budget-meter span{display:block;background:var(--o500);height:100%;border-radius:8px}.budget-meter.is-over span{background:var(--err)}
+.budget-numbers{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:16px 0 8px}
+.budget-numbers span{font-size:11px;display:block;color:var(--grey-900);margin-bottom:4px}.budget-numbers strong{font-size:19px;display:block;overflow-wrap:anywhere}
+.calendar-weekdays,.calendar-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}
+.calendar-weekdays span{text-align:center;font-size:10px;color:var(--grey-900);padding:6px 0}
+.heat-day{display:flex;flex-direction:column;align-items:center;justify-content:center;min-width:0;min-height:44px;border:1px solid transparent;border-radius:6px;padding:3px 0;gap:2px;color:#573616}
+.heat-day>span{font-size:12px;font-weight:700}.heat-day>small{font-size:9px;max-width:100%;overflow:hidden}
+.heat-0{background:#F1F3F4}.heat-1{background:#FFE8D4}.heat-2{background:#FFCDA8}.heat-3{background:#FFAA72}.heat-4{background:#CF4100;color:#fff}
+.heat-future{background:#fff;border:1px dashed #BCC3C7;color:#666}.heat-unknown{background:#F7F8F9;color:#9AA2A7}
+.heat-day.heat-today{box-shadow:inset 0 0 0 2px #19262C}.heat-day:active{transform:scale(.96)}
+.heat-legend{display:flex;align-items:center;justify-content:flex-end;gap:4px;font-size:9px;color:var(--grey-900);margin-top:12px;flex-wrap:wrap}.heat-legend i{width:10px;height:10px;border-radius:2px}
+.spike-list button{display:flex;align-items:center;gap:8px;min-height:60px;width:100%;padding:8px 0;text-align:left;background:transparent;border:0;border-top:1px solid var(--line)}
+.spike-list button>span{flex:1;min-width:0}.spike-list b{display:block;font-size:13px}.spike-list small{font-size:11px;color:var(--grey-900)}.spike-list strong{font-size:14px}
+.insight-method{font-size:12px;line-height:1.6;color:var(--grey-900);margin:8px 0 16px}.insight-method summary{min-height:44px;cursor:pointer;display:flex;align-items:center;gap:8px}.insight-method summary::before{content:'+';font-size:20px}.insight-method[open] summary::before{content:'−'}.insight-method p{margin:0 0 12px}
+.insight-empty{text-align:center;padding:32px 24px}.insight-empty h2{font-family:var(--display);font-size:28px;font-weight:400;margin:16px 0}.insight-symbol{display:inline-flex;background:var(--o100);color:#79340C;padding:16px;border-radius:50%}
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+@media(max-width:359px){.pulse-total{font-size:24px}.month-ring{flex-basis:66px;width:66px;height:66px}.month-ring b{font-size:20px}.insight-pair{grid-template-columns:1fr}.insight-pair h3{min-height:0}.forecast-total{font-size:27px}.stats-seg button{font-size:11px}.budget-numbers strong{font-size:17px}}
+@media(prefers-reduced-motion:reduce){.heat-day:active{transform:none}}
