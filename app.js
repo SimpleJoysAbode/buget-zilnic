@@ -72,7 +72,8 @@
     days: LS.get('days', {}),                // cache: date -> day
     queue: LS.get('queue', []),              // pending adds
     months: LS.get('months', {}), years: LS.get('years', {}),
-    month: todayIso().slice(0, 7), yearSel: new Date().getFullYear(), cm: LS.get('cm', {}), idx: LS.get('idx', []), sv: LS.get('sv', 'day'),
+    month: todayIso().slice(0, 7), yearSel: new Date().getFullYear(), cm: LS.get('cm', {}), idx: LS.get('idx', []), sv: LS.get('sv', 'overview'),
+    budgets: LS.get('budgets', {}) || {}, paceCut: 15,
     sync: 'ok', busy: false, loading: {}, confirmDel: null, online: navigator.onLine !== false, monthStale: false, creating: false, setupError: '', exprError: false
   };
   const t = k => (T[S.lang][k] !== undefined ? T[S.lang][k] : T.ro[k]);
@@ -442,7 +443,7 @@
     root.querySelectorAll('[data-lang]').forEach(b => b.onclick = () => { S.lang = b.dataset.lang; LS.set('lang', S.lang); document.documentElement.lang = S.lang; closeDialog(); render(); openSettings(); });
     root.querySelector('#testBtn').onclick = async () => { const el = root.querySelector('#testRes'); el.textContent = '…'; try { await api('GET', { action: 'ping' }); el.textContent = '✓ ' + t('conn_ok'); } catch (e) { el.textContent = '✕ ' + t('conn_bad'); } };
     root.querySelector('#shareBtn').onclick = async () => { const link = shareLink(); try { await navigator.clipboard.writeText(link); toast(t('copied'), 'success'); } catch (e) { window.prompt(t('share_code'), link); } };
-    root.querySelector('#discBtn').onclick = () => { if (S.queue.length && !confirm('Ai ' + S.queue.length + ' sume netrimise. Sigur deconectezi?')) return; LS.del('cfg'); LS.del('days'); LS.del('queue'); LS.del('months'); LS.del('years'); LS.del('cm'); LS.del('idx'); LS.del('jsonp'); history.replaceState(null, '', location.pathname); location.reload(); };
+    root.querySelector('#discBtn').onclick = () => { if (S.queue.length && !confirm('Ai ' + S.queue.length + ' sume netrimise. Sigur deconectezi?')) return; LS.del('cfg'); LS.del('days'); LS.del('queue'); LS.del('months'); LS.del('years'); LS.del('cm'); LS.del('idx'); LS.del('jsonp'); LS.del('budgets'); history.replaceState(null, '', location.pathname); location.reload(); };
   }
 
   // ---------- rendering ----------
@@ -575,10 +576,11 @@
   function renderStats() {
     const main = document.getElementById('main'); if (!main) return;
     const X = statsCtx(), B = window.BZStats.build(X), T = B.T, P = window.BZStats.prep(allData());
-    const views = [['day', T.day], ['month', T.month], ['year', T.year], ['total', T.total]];
-    const seg = `<div class="seg" role="tablist" aria-label="Statistici">${views.map(([k, l]) => `<button role="tab" data-sv="${k}" aria-selected="${S.sv === k}">${esc(l)}</button>`).join('')}</div>`;
+    const views = [['overview', T.overview], ['day', T.day], ['month', T.month], ['year', T.year], ['total', T.total]];
+    const seg = `<div class="seg stats-seg" role="tablist" aria-label="Statistici">${views.map(([k, l]) => `<button role="tab" data-sv="${k}" aria-selected="${S.sv === k}">${esc(l)}</button>`).join('')}</div>`;
     let title = '', stepper = true;
-    if (S.sv === 'day') title = S.date === todayIso() ? t('today') + ' · ' + fmtShort(S.date) : fmtShort(S.date);
+    if (S.sv === 'overview') { title = T.overview; stepper = false; }
+    else if (S.sv === 'day') title = S.date === todayIso() ? t('today') + ' · ' + fmtShort(S.date) : fmtShort(S.date);
     else if (S.sv === 'month') title = fmtMonth(S.month);
     else if (S.sv === 'year') title = String(S.yearSel);
     else { title = T.total; stepper = false; }
@@ -586,6 +588,7 @@
     let body = '';
     const waiting = !allData().months.length && (S.loading.all || S.allError || !S.allAt);
     if (waiting) body = S.loading.all || !S.allError ? '<div class="skeleton" style="height:120px"></div><div class="skeleton"></div>' : `<div class="note-box err">${ico('alert')}<div>${esc(T.err)}<div style="margin-top:8px"><button class="btn secondary" id="retryBtn">${esc(T.retry)}</button></div></div></div>`;
+    else if (S.sv === 'overview') body = window.BZInsights.build(X).overview({ P, budget: S.budgets[todayIso().slice(0, 7)], cut: S.paceCut, pending: S.queue });
     else if (S.sv === 'day') {
       const v = dayView(S.date);
       if (v.missing) body = missingBox();
@@ -598,6 +601,29 @@
     else body = B.total({ P });
     function missingBox(ym, can) { const mm = ym || S.date.slice(0, 7); return `<div class="note-box warn">${ico('alert')}<div>${esc(t('month_missing'))}<div style="margin-top:8px"><button class="btn secondary" id="mkBtn" data-ym="${mm}" ${S.creating ? 'disabled' : ''}>${esc(S.creating ? t('creating') : t('create_month'))}</button></div></div></div>`; }
     main.innerHTML = seg + head + (S.monthStale ? `<div class="note-box">${ico('wifi')}<div>${esc(t('stale_data'))}</div></div>` : '') + body;
+    if (S.sv === 'overview') {
+      const I = window.BZInsights.build(X), ym = X.today.slice(0, 7);
+      const form = main.querySelector('#budgetForm');
+      if (form) form.onsubmit = e => {
+        e.preventDefault();
+        const raw = main.querySelector('#budgetInput').value.trim();
+        const amount = Number(raw.replace(',', '.'));
+        if (!/^(?:\d+(?:[.,]\d{1,2})?)?$/.test(raw) || !Number.isFinite(amount) || amount > 1e9) { toast(I.T.invalidBudget, 'error'); return; }
+        const next = { ...S.budgets };
+        if (amount > 0) next[ym] = Math.round(amount * 100) / 100; else delete next[ym];
+        if (!LS.set('budgets', next)) { toast(t('storage_failed'), 'error'); return; }
+        S.budgets = next; renderStats(); toast(amount > 0 ? I.T.budgetSaved : I.T.budgetCleared, 'success');
+      };
+      const range = main.querySelector('#paceRange');
+      if (range) range.oninput = e => {
+        const value = Number(e.target.value);
+        S.paceCut = Math.max(0, Math.min(50, Number.isFinite(value) ? value : 0));
+        const A = window.BZInsights.analyze(P, X.today, S.budgets[ym], S.queue);
+        main.querySelector('#paceValue').textContent = S.paceCut + '%';
+        range.setAttribute('aria-valuetext', S.paceCut + '%');
+        main.querySelector('#scenarioResult').innerHTML = I.scenarioHTML(A, S.paceCut);
+      };
+    }
     main.querySelectorAll('[data-sv]').forEach(b => b.onclick = () => { S.sv = b.dataset.sv; LS.set('sv', S.sv); renderStats(); refreshCurrent(); window.scrollTo(0, 0); });
     const step = d => () => {
       if (S.sv === 'day') { S.date = addDays(S.date, d); renderStats(); loadDay(S.date); }

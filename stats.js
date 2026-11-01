@@ -2,9 +2,10 @@
 (function () {
   const L = {
     ro: {
-      day: 'Zi', month: 'Lună', year: 'An', total: 'Total',
+      overview: 'Panoramă', day: 'Zi', month: 'Lună', year: 'An', total: 'Total',
       spent: 'Cheltuit', earned: 'Venit', net: 'Rezultat', saved: 'Rată de economisire', balance: 'Sold', balance_now: 'Sold curent',
       avg_day: 'Medie pe zi', avg_month: 'Medie lunară', avg_month_income: 'Venit mediu lunar', proj: 'Estimare la final de lună', proj_s: 'dacă ritmul rămâne la fel',
+      proj_wait: 'Disponibilă după 7 zile complete din luna aceasta.',
       vs_prev_month: 'față de luna trecută', vs_prev_year: 'față de anul trecut', vs_avg: 'față de media zilei', vs_same_day: 'față de aceeași zi luna trecută',
       more: 'mai mult', less: 'mai puțin', same: 'la fel', no_prev: 'fără termen de comparație',
       no_spend_days: 'Zile fără cheltuieli', over_avg_days: 'Zile peste medie', highest_day: 'Cea mai scumpă zi', lowest_day: 'Cea mai ieftină zi',
@@ -21,9 +22,10 @@
       projected: 'estimat', avg_label: 'medie',
     },
     en: {
-      day: 'Day', month: 'Month', year: 'Year', total: 'Total',
+      overview: 'Overview', day: 'Day', month: 'Month', year: 'Year', total: 'Total',
       spent: 'Spent', earned: 'Income', net: 'Result', saved: 'Savings rate', balance: 'Balance', balance_now: 'Current balance',
       avg_day: 'Average per day', avg_month: 'Monthly average', avg_month_income: 'Average monthly income', proj: 'Estimate for month end', proj_s: 'if the pace stays the same',
+      proj_wait: 'Available after 7 complete days this month.',
       vs_prev_month: 'vs last month', vs_prev_year: 'vs last year', vs_avg: 'vs the day average', vs_same_day: 'vs the same day last month',
       more: 'more', less: 'less', same: 'the same', no_prev: 'nothing to compare with',
       no_spend_days: 'No-spend days', over_avg_days: 'Days above average', highest_day: 'Most expensive day', lowest_day: 'Cheapest day',
@@ -195,13 +197,15 @@
       const avg = elapsed ? spentToDate / elapsed : 0;
       const pm = P.byMonth[prevMonth(ym)];
       const isCurrent = today.slice(0, 7) === ym;
-      const proj = isCurrent && elapsed > 0 ? avg * n : null;
+      const forecast = isCurrent && window.BZInsights ? window.BZInsights.analyze({ months: [{ month: ym, d: days.map(x => [x.inc, x.exp]) }] }, today).forecast : null;
+      const proj = forecast ? forecast.amount : (isCurrent && !window.BZInsights && elapsed > 0 ? avg * n : null);
       const res = inc - exp;
       let html = hero(T.spent, exp, `<div class="s">${esc(T.earned)} ${esc(money(inc))} · ${esc(T.net)} ${esc(money(res))}</div>`);
       const cards = [];
       cards.push(kpi(T.net, mny(res), (inc > 0 ? esc(T.saved) + ' ' + pct((res / inc) * 100) : '') ));
       cards.push(kpi(T.avg_day, mny(avg), esc(T.per_day_hint(elapsed || 0)) + (pm ? ' · ' + delta(avg, pm.avg, true) : '')));
       if (proj != null) cards.push(kpi(T.proj, mny(proj), esc(T.proj_s) + (pm ? ' · ' + delta(proj, pm.expense, true) : '')));
+      else if (isCurrent) cards.push(kpi(T.proj, '–', esc(T.proj_wait)));
       else cards.push(kpi(T.vs_prev_month, pm ? delta(exp, pm.expense, true) : esc(T.no_prev), pm ? esc(money(pm.expense)) : ''));
       const noSpend = act.filter(x => x.exp === 0).length, over = act.filter(x => x.exp > avg && avg > 0).length;
       cards.push(kpi(T.no_spend_days, String(noSpend), esc(T.over_avg_days) + ': ' + over));

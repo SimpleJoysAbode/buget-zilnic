@@ -16,7 +16,7 @@ function worker() {
   const context = vm.createContext({
     URL, location: { origin },
     self: { addEventListener: (name, handler) => { handlers[name] = handler; }, skipWaiting() {}, clients: { claim() {} } },
-    caches: { open: async () => cache, keys: async () => ['buget-v5', 'buget-v6', 'another-app'], delete: async name => { deleted.push(name); } },
+    caches: { open: async () => cache, keys: async () => ['buget-v5', 'buget-v6', 'buget-v7', 'another-app'], delete: async name => { deleted.push(name); } },
     fetch: async () => { throw new TypeError('offline'); }
   });
   vm.runInContext(readFileSync(path.join(__dirname, '../sw.js'), 'utf8'), context);
@@ -46,9 +46,16 @@ test('first installation makes every application icon available offline', async 
   }
 });
 
+test('the overview module is available on the first offline reload', async () => {
+  const w = worker(); await w.lifecycle('install');
+  const request = w.request('insights.js');
+  assert.equal(await (await request.response).text(), 'insights.js');
+  await request.done();
+});
+
 test('activation preserves caches belonging to other applications', async () => {
   const w = worker(); await w.lifecycle('activate');
-  assert.deepEqual(w.deleted, ['buget-v5']);
+  assert.deepEqual(w.deleted, ['buget-v5', 'buget-v6']);
 });
 
 test('offline navigation falls back to the app, but missing images fail as images', async () => {

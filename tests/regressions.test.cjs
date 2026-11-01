@@ -31,6 +31,7 @@ function app() {
   context.window = context;
   context.addEventListener = () => {};
   vm.runInContext(readFileSync(path.join(__dirname, '../stats.js'), 'utf8'), context);
+  vm.runInContext(readFileSync(path.join(__dirname, '../insights.js'), 'utf8'), context);
   const source = readFileSync(path.join(__dirname, '../app.js'), 'utf8');
   // Expose closure actions to the harness without changing the shipped application.
   vm.runInContext(source.replace(/  boot\(\);\n\}\)\(\);\s*$/, '  window.actions = { save, flushQueue, removeItem, openSettings, renderStats, loadDay, loadMonth, loadAll, createMonth };\n})();'), context);
@@ -96,9 +97,11 @@ test('disconnect removes URL setup credentials before reload', () => {
   const { actions, element, location, storage } = app();
   location.hash = '#s=BZ1.saved&n=Tester'; location.search = '?s=BZ1.saved';
   storage.set('bz.cfg', 'saved');
+  storage.set('bz.budgets', '{"2026-11":3000}');
   actions.openSettings();
   element('dialogRoot#discBtn').onclick();
   assert.equal(storage.has('bz.cfg'), false);
+  assert.equal(storage.has('bz.budgets'), false);
   assert.equal(location.replaced, '/budget/');
   assert.equal(location.reloaded, true);
 });
@@ -211,4 +214,47 @@ test('a delayed month detail read cannot restore totals from before a deletion',
   await actions.removeItem('expense', 0, 12, 'log');
   finish(); await oldRead;
   assert.equal(S.months['2026-01'], undefined);
+});
+
+function showOverview(S, actions) {
+  const ym = S.date.slice(0, 7), [y, m] = ym.split('-').map(Number);
+  const n = new Date(y, m, 0).getDate();
+  S.idx = [ym]; S.cm[ym] = { month: ym, d: Array.from({ length: n }, () => [0, 0]), bal: Array(n).fill(0) };
+  S.sv = 'overview'; S.allAt = Date.now();
+  actions.renderStats();
+  return ym;
+}
+
+test('a localized monthly limit is saved independently of Google Sheets', () => {
+  const { S, actions, element, storage } = app();
+  const ym = showOverview(S, actions);
+  element('main#budgetInput').value = '3000,50';
+  element('main#budgetForm').onsubmit({ preventDefault() {} });
+  assert.equal(S.budgets[ym], 3000.5);
+  assert.equal(JSON.parse(storage.get('bz.budgets'))[ym], 3000.5);
+  element('main#budgetInput').value = '';
+  element('main#budgetForm').onsubmit({ preventDefault() {} });
+  assert.equal(S.budgets[ym], undefined);
+});
+
+test('budget storage failure keeps the old limit and the new input for retry', () => {
+  const { context, S, actions, element } = app();
+  const ym = showOverview(S, actions); S.budgets[ym] = 1000;
+  context.localStorage.setItem = () => { throw new Error('QuotaExceededError'); };
+  element('main#budgetInput').value = '2000';
+  element('main#budgetForm').onsubmit({ preventDefault() {} });
+  assert.equal(S.budgets[ym], 1000);
+  assert.equal(element('main#budgetInput').value, '2000');
+  assert.match(element('toast').innerHTML, /Cannot save on this phone/);
+});
+
+test('invalid limits cannot replace a saved budget', () => {
+  const { S, actions, element } = app();
+  const ym = showOverview(S, actions); S.budgets[ym] = 1000;
+  for (const value of ['-1', 'Infinity', '1e5', '1000000001', '1.123', '<script>']) {
+    element('main#budgetInput').value = value;
+    element('main#budgetForm').onsubmit({ preventDefault() {} });
+    assert.equal(S.budgets[ym], 1000);
+    assert.match(element('toast').innerHTML, /Enter a limit/);
+  }
 });
