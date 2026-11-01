@@ -7,7 +7,7 @@
       app: 'Buget zilnic', add: 'Adaugă', stats: 'Statistici', month: 'Luna', year: 'Anul',
       expense: 'Cheltuială', income: 'Venit', today: 'Azi', yesterday: 'Ieri',
       notePh: 'Notă (opțional)', total: 'Total', save_expense: 'Adaugă cheltuială', save_income: 'Adaugă venitul',
-      saved: 'Salvat în Google Sheets', queued: 'Salvat pe telefon, se trimite când ai internet',
+      saved: 'Salvat în Google Sheets', storage_failed: 'Nu pot salva pe telefon. Eliberează spațiu și încearcă din nou.', queued: 'Salvat pe telefon, se trimite când ai internet',
       day_total_exp: 'Cheltuit', day_total_inc: 'Venit', nothing_day: 'Nimic adăugat în ziua aceasta.',
       pending: 'în așteptare', sync_ok: 'Sincronizat', sync_off: 'Offline', sync_busy: 'Se trimite…', sync_bad: 'Eroare',
       pending_n: n => `${n} în așteptare`,
@@ -33,7 +33,7 @@
       app: 'Daily budget', add: 'Add', stats: 'Insights', month: 'Month', year: 'Year',
       expense: 'Expense', income: 'Income', today: 'Today', yesterday: 'Yesterday',
       notePh: 'Note (optional)', total: 'Total', save_expense: 'Add expense', save_income: 'Add income',
-      saved: 'Saved to Google Sheets', queued: 'Saved on this phone, sending when you are online',
+      saved: 'Saved to Google Sheets', storage_failed: 'Cannot save on this phone. Free up space and try again.', queued: 'Saved on this phone, sending when you are online',
       day_total_exp: 'Spent', day_total_inc: 'Income', nothing_day: 'Nothing added for this day.',
       pending: 'pending', sync_ok: 'Synced', sync_off: 'Offline', sync_busy: 'Sending…', sync_bad: 'Error',
       pending_n: n => `${n} pending`,
@@ -60,7 +60,7 @@
   // ---------- storage ----------
   const LS = {
     get(k, d) { try { const v = localStorage.getItem('bz.' + k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
-    set(k, v) { try { localStorage.setItem('bz.' + k, JSON.stringify(v)); } catch (e) {} },
+    set(k, v) { try { localStorage.setItem('bz.' + k, JSON.stringify(v)); return true; } catch (e) { return false; } },
     del(k) { try { localStorage.removeItem('bz.' + k); } catch (e) {} }
   };
   const S = {
@@ -208,35 +208,46 @@
   async function flushQueue() {
     if (S.busy || !S.queue.length || !S.cfg) return;
     S.busy = true; S.sync = 'busy'; renderHeader();
+    let changed = false;
     try {
       while (S.queue.length) {
         const op = S.queue[0];
         try {
           const r = await api('POST', { action: 'add', id: op.id, date: op.date, kind: op.kind, amount: op.amount, terms: op.terms, note: op.note, who: op.who });
-          S.days[op.date] = r.day; LS.set('days', S.days);
-          S.queue.shift(); saveQueue();
+          cacheDay(op.date, r.day);
+          S.queue.shift(); saveQueue(); invalidateStats(op.date);
+          changed = true;
         } catch (e) {
           if (e.server) {
             if (String(e.message).startsWith('month_missing')) { S.sync = 'bad'; S.blockedMonth = op.date.slice(0, 7); break; }
-            S.queue.shift(); saveQueue(); toast(errText(e), 'error');      // permanently invalid op: drop it, tell the user
+            S.sync = 'bad'; toast(errText(e), 'error'); break; // retain unacknowledged entries for retry
           } else { S.sync = 'off'; break; }
         }
       }
       if (!S.queue.length) { S.sync = 'ok'; S.blockedMonth = null; }
-    } finally { S.busy = false; render(); }
+    } finally { S.busy = false; render(); if (changed) loadAll(); }
   }
   window.addEventListener('online', () => { S.online = true; flushQueue(); refreshCurrent(); });
   window.addEventListener('offline', () => { S.online = false; S.sync = 'off'; renderHeader(); });
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { flushQueue(); refreshCurrent(); } });
 
   // ---------- data loading ----------
+  // Ignore reads superseded by a newer request or an acknowledged write.
+  const dayRuns = new Map(), monthRuns = new Map();
+  function cacheDay(iso, day) {
+    dayRuns.set(iso, (dayRuns.get(iso) || 0) + 1);
+    S.days[iso] = day; LS.set('days', S.days);
+  }
   async function loadDay(iso, silent) {
     if (!S.cfg) return;
+    const run = (dayRuns.get(iso) || 0) + 1; dayRuns.set(iso, run);
     try {
       const r = await api('GET', { action: 'day', date: iso });
+      if (dayRuns.get(iso) !== run) return;
       S.days[iso] = r.day; LS.set('days', S.days);
       if (S.sync === 'off' && !S.queue.length) S.sync = 'ok';
     } catch (e) {
+      if (dayRuns.get(iso) !== run) return;
       if (e.server && String(e.message).startsWith('month_missing')) S.days[iso] = { missing: true, date: iso };
       else if (e.net) S.sync = 'off';
     }
@@ -244,11 +255,13 @@
   }
   async function loadMonth(ym) {
     if (!S.cfg) return;
+    const run = (monthRuns.get(ym) || 0) + 1; monthRuns.set(ym, run);
     S.loading.month = true; if (S.tab === 'stats') renderStats();
     try {
       const r = await api('GET', { action: 'month', month: ym, today: todayIso() });
+      if (monthRuns.get(ym) !== run) return;
       S.months[ym] = r.month; LS.set('months', S.months); S.monthStale = false;
-    } catch (e) { if (e.net) { S.monthStale = true; S.sync = 'off'; } }
+    } catch (e) { if (monthRuns.get(ym) !== run) return; if (e.net) { S.monthStale = true; S.sync = 'off'; } }
     S.loading.month = false; if (S.tab === 'stats') renderStats(); renderHeader();
   }
   // Statistics data: a list of month tabs plus compact per-month numbers, kept on the phone.
@@ -278,6 +291,7 @@
     let failed = false;
     try {
       const r = await api('GET', { action: 'index' });
+      if (run !== allRun) return;
       S.idx = r.index.months; LS.set('idx', S.idx);
       const now = Date.now(), tm = todayIso().slice(0, 7), pm = window.BZStats.prevMonth(tm);
       const need = S.idx.filter(ym => force || !S.cm[ym] || ym >= pm || now - (S.cm[ym].t || 0) > 12 * 3600 * 1000);
@@ -286,17 +300,20 @@
       await Promise.all(chunks.map(async ch => {
         try {
           const q = await api('GET', { action: 'stats', months: ch.join(',') });
+          if (run !== allRun) return;
           q.stats.months.forEach(c => { c.t = Date.now(); S.cm[c.month] = c; });
           LS.set('cm', S.cm); S.monthStale = false;
           if (S.tab === 'stats' && run === allRun) renderStats();
-        } catch (e) { failed = true; if (e.net) { S.monthStale = true; S.sync = 'off'; } }
+        } catch (e) { if (run !== allRun) return; failed = true; if (e.net) { S.monthStale = true; S.sync = 'off'; } }
       }));
     } catch (e) {
+      if (run !== allRun) return;
       if (e.server && e.message === 'unknown_action') {   // older backend: use the slower all-in-one call
-        try { const r = await api('GET', { action: 'all', today: todayIso() }); S.legacy = { months: r.all.months, rate: r.all.rate }; failed = false; }
-        catch (e2) { failed = true; if (e2.net) { S.monthStale = true; S.sync = 'off'; } }
+        try { const r = await api('GET', { action: 'all', today: todayIso() }); if (run !== allRun) return; S.idx = []; S.legacy = { months: r.all.months, rate: r.all.rate }; failed = false; }
+        catch (e2) { if (run !== allRun) return; failed = true; if (e2.net) { S.monthStale = true; S.sync = 'off'; } }
       } else { failed = true; if (e.net) { S.monthStale = true; S.sync = 'off'; } }
     }
+    if (run !== allRun) return;
     S.allError = failed && !allData().months.length;
     if (failed) S.allAt = 0;
     S.loading.all = false; if (S.tab === 'stats') renderStats(); renderHeader();
@@ -312,27 +329,49 @@
     const kind = S.kind, ev = evalExpr(S.expr);
     if (!ev.valid) { S.exprError = true; renderAmount(); toast(t('invalid_expr'), 'error'); return; }
     const op = { id: uid(), date: S.date, kind, amount: ev.value, terms: ev.terms, note: S.note.trim(), who: S.cfg.who, ts: Date.now() };
-    S.queue.push(op); saveQueue();
+    S.queue.push(op);
+    if (!saveQueue()) { S.queue.pop(); toast(t('storage_failed'), 'error'); return; }
     S.expr = ''; S.note = ''; S.exprError = false;
     render();
-    toast(S.online ? t('saved') : t('queued'), 'success');
+    toast(t('queued'), 'success');
     await flushQueue();
-    S.allAt = 0; setTimeout(() => loadAll(), 300);
+    if (!S.queue.some(q => q.id === op.id) && S.sync === 'ok') toast(t('saved'), 'success');
+  }
+  const deleting = new Set();
+  function invalidateStats(iso) {
+    const ym = iso.slice(0, 7);
+    ++allRun; S.loading.all = false;
+    monthRuns.set(ym, (monthRuns.get(ym) || 0) + 1);
+    S.loading.month = false;
+    delete S.cm[ym]; delete S.months[ym]; S.legacy = null; S.allAt = 0;
+    LS.set('cm', S.cm); LS.set('months', S.months);
   }
   async function removeItem(kind, i, amount, logId) {
     if (!S.online) { toast(t('offline_delete'), 'error'); return; }
+    const date = S.date, key = date + ':' + kind + ':' + i;
+    if (deleting.has(key)) return;
+    deleting.add(key);
     try {
-      const r = await api('POST', { action: 'remove', date: S.date, kind, index: i, amount, logId, who: S.cfg.who });
-      S.days[S.date] = r.day; LS.set('days', S.days); toast(t('deleted'), 'success');
-    } catch (e) { toast(errText(e), 'error'); await loadDay(S.date); }
-    S.confirmDel = null; renderDay();
+      const r = await api('POST', { action: 'remove', date, kind, index: i, amount, logId, who: S.cfg.who });
+      cacheDay(date, r.day); toast(t('deleted'), 'success');
+      invalidateStats(date); loadAll();
+    } catch (e) { toast(errText(e), 'error'); await loadDay(date); }
+    finally { deleting.delete(key); }
+    if (S.date === date) { S.confirmDel = null; if (S.tab === 'add') renderDay(); else renderStats(); }
   }
   async function createMonth(ym) {
     S.creating = true; render();
-    try { await api('POST', { action: 'createMonth', month: ym }); toast(t('month_created'), 'success'); delete S.days[S.date]; }
-    catch (e) { toast(errText(e), 'error'); }
-    S.creating = false; S.blockedMonth = null; delete S.months[ym];
+    try {
+      await api('POST', { action: 'createMonth', month: ym }); toast(t('month_created'), 'success');
+      new Set([...Object.keys(S.days), ...dayRuns.keys()]).forEach(iso => {
+        if (!iso.startsWith(ym + '-')) return;
+        dayRuns.set(iso, (dayRuns.get(iso) || 0) + 1); delete S.days[iso];
+      });
+      LS.set('days', S.days); invalidateStats(ym); S.blockedMonth = null;
+    } catch (e) { toast(errText(e), 'error'); return; }
+    finally { S.creating = false; render(); }
     await flushQueue(); refreshCurrent(); render();
+    loadAll();
   }
 
   // ---------- setup code ----------
@@ -403,7 +442,7 @@
     root.querySelectorAll('[data-lang]').forEach(b => b.onclick = () => { S.lang = b.dataset.lang; LS.set('lang', S.lang); document.documentElement.lang = S.lang; closeDialog(); render(); openSettings(); });
     root.querySelector('#testBtn').onclick = async () => { const el = root.querySelector('#testRes'); el.textContent = '…'; try { await api('GET', { action: 'ping' }); el.textContent = '✓ ' + t('conn_ok'); } catch (e) { el.textContent = '✕ ' + t('conn_bad'); } };
     root.querySelector('#shareBtn').onclick = async () => { const link = shareLink(); try { await navigator.clipboard.writeText(link); toast(t('copied'), 'success'); } catch (e) { window.prompt(t('share_code'), link); } };
-    root.querySelector('#discBtn').onclick = () => { if (S.queue.length && !confirm('Ai ' + S.queue.length + ' sume netrimise. Sigur deconectezi?')) return; LS.del('cfg'); LS.del('days'); LS.del('queue'); LS.del('months'); LS.del('years'); LS.del('cm'); LS.del('idx'); location.reload(); };
+    root.querySelector('#discBtn').onclick = () => { if (S.queue.length && !confirm('Ai ' + S.queue.length + ' sume netrimise. Sigur deconectezi?')) return; LS.del('cfg'); LS.del('days'); LS.del('queue'); LS.del('months'); LS.del('years'); LS.del('cm'); LS.del('idx'); LS.del('jsonp'); history.replaceState(null, '', location.pathname); location.reload(); };
   }
 
   // ---------- rendering ----------
@@ -545,12 +584,12 @@
     else { title = T.total; stepper = false; }
     const head = stepper ? `<div class="mhead"><button class="step" id="sPrev" aria-label="‹">${ico('arrow-left')}</button><div class="title">${esc(title)}</div><button class="step" id="sNext" aria-label="›">${ico('arrow-right')}</button></div>` : '';
     let body = '';
-    const waiting = !allData().months.length;
+    const waiting = !allData().months.length && (S.loading.all || S.allError || !S.allAt);
     if (waiting) body = S.loading.all || !S.allError ? '<div class="skeleton" style="height:120px"></div><div class="skeleton"></div>' : `<div class="note-box err">${ico('alert')}<div>${esc(T.err)}<div style="margin-top:8px"><button class="btn secondary" id="retryBtn">${esc(T.retry)}</button></div></div></div>`;
     else if (S.sv === 'day') {
       const v = dayView(S.date);
       if (v.missing) body = missingBox();
-      else body = B.day({ date: S.date, P, items: [...v.expense, ...v.income] }) + `<button class="btn secondary" id="openAdd" style="margin-top:16px">${esc(S.date === todayIso() ? t('add') + ' · ' + t('today').toLowerCase() : t('add') + ' · ' + fmtShort(S.date))}</button>`;
+      else body = B.day({ date: S.date, P, items: [...v.expense, ...v.income], known: v.known }) + `<button class="btn secondary" id="openAdd" style="margin-top:16px">${esc(S.date === todayIso() ? t('add') + ' · ' + t('today').toLowerCase() : t('add') + ' · ' + fmtShort(S.date))}</button>`;
     } else if (S.sv === 'month') {
       const det = S.months[S.month];
       if (det && det.missing) body = missingBox(S.month, det.canCreate);
