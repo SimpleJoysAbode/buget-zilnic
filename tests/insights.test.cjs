@@ -10,12 +10,32 @@ const { analyze, scenario, build } = context.window.BZInsights;
 
 function month(ym, amounts) {
   const n = new Date(Number(ym.slice(0, 4)), Number(ym.slice(5)), 0).getDate();
-  return { month: ym, d: Array.from({ length: n }, (_, i) => [0, typeof amounts === 'number' ? amounts : amounts[i] || 0]) };
+  return {
+    month: ym,
+    d: Array.from({ length: n }, (_, i) => [
+      0,
+      typeof amounts === 'number' ? amounts : amounts[i] || 0,
+    ]),
+  };
 }
-function data(...months) { return { months }; }
-const escapeHTML = x => String(x).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+function data(...months) {
+  return { months };
+}
+const escapeHTML = (x) =>
+  String(x).replace(
+    /[&<>"']/g,
+    (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
+  );
 function builder(lang = 'en', today = '2026-11-18') {
-  return build({ lang, today, esc: escapeHTML, money: n => n.toFixed(2) + ' RON', ico: () => '', fmtMonth: x => x, fmtDay: x => x });
+  return build({
+    lang,
+    today,
+    esc: escapeHTML,
+    money: (n) => n.toFixed(2) + ' RON',
+    ico: () => '',
+    fmtMonth: (x) => x,
+    fmtDay: (x) => x,
+  });
 }
 
 test('budget subtracts future entries and allocates over remaining days including today', () => {
@@ -70,7 +90,8 @@ test('month comparison uses only matching days when month lengths differ', () =>
 });
 
 test('weekly momentum crosses the year boundary and excludes an incomplete today', () => {
-  const jan = month('2027-01', 20); jan.d[7][1] = 999;
+  const jan = month('2027-01', 20);
+  jan.d[7][1] = 999;
   const P = data(month('2026-12', 10), jan);
   const A = analyze(P, '2027-01-08');
   assert.equal(A.trend.previous, 70);
@@ -109,7 +130,7 @@ test('unsynced entries update current and future spending without treating incom
   const A = analyze(data(month('2026-11', 0)), '2026-11-18', 100, [
     { date: '2026-11-18', kind: 'expense', amount: 12.5 },
     { date: '2026-11-19', kind: 'expense', amount: 20 },
-    { date: '2026-11-18', kind: 'income', amount: 1000 }
+    { date: '2026-11-18', kind: 'income', amount: 1000 },
   ]);
   assert.equal(A.pending, true);
   assert.equal(A.spent, 12.5);
@@ -135,15 +156,37 @@ test('Romanian overview and scenario use localized labels and escape dynamic tex
   const html = B.overview({ P, budget: 500 });
   assert.match(html, /Luna ta, mai clară/);
   assert.match(html, /Limita ta lunară/);
-  const xss = build({ lang: 'en', today: '2026-11-18', esc: escapeHTML, money: () => '<script>bad()</script>', ico: () => '', fmtMonth: () => '<img onerror="bad()">', fmtDay: () => '<svg onload="bad()">' }).overview({ P });
+  const xss = build({
+    lang: 'en',
+    today: '2026-11-18',
+    esc: escapeHTML,
+    money: () => '<script>bad()</script>',
+    ico: () => '',
+    fmtMonth: () => '<img onerror="bad()">',
+    fmtDay: () => '<svg onload="bad()">',
+  }).overview({ P });
   assert.doesNotMatch(xss, /<script>|<img|<svg/);
   assert.match(xss, /&lt;script&gt;/);
 });
 
 test('the existing Month view uses the same forecast as the new Overview', () => {
-  const m = { ...month('2026-11', Array(17).fill(10).concat(5)), elapsed: 18, expense: 175, income: 0, avg: 175 / 18, balance: null };
+  const m = {
+    ...month('2026-11', Array(17).fill(10).concat(5)),
+    elapsed: 18,
+    expense: 175,
+    income: 0,
+    avg: 175 / 18,
+    balance: null,
+  };
   const P = context.window.BZStats.prep(data(m));
-  const B = context.window.BZStats.build({ lang: 'en', today: '2026-11-18', esc: escapeHTML, money: n => n.toFixed(2) + ' RON', ico: () => '', fmtDay: x => x });
+  const B = context.window.BZStats.build({
+    lang: 'en',
+    today: '2026-11-18',
+    esc: escapeHTML,
+    money: (n) => n.toFixed(2) + ' RON',
+    ico: () => '',
+    fmtDay: (x) => x,
+  });
   const html = B.month({ ym: m.month, P });
   assert.equal(analyze(P, '2026-11-18').forecast.amount, 300);
   assert.match(html, /Estimate for month end<\/div><div class="v num ">300\.00 RON/);
