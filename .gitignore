@@ -1,0 +1,45 @@
+# Local configuration and credentials — never commit these.
+.env
+.env.*
+*.local
+*.local.*
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+credentials*.json
+service-account*.json
+service_account*.json
+client_secret*.json
+client-secret*.json
+token*.json
+tokens*.json
+secrets*.json
+secrets/
+private/
+.clasp.json
+.clasprc.json
+.npmrc
+
+# Financial exports, database files and backups.
+*.csv
+*.tsv
+*.xlsx
+*.xls
+*.ods
+*.db
+*.sqlite
+*.sqlite3
+*.bak
+*.backup
+*.zip
+exports/
+backups/
+data/
+
+# Local tools and operating system files.
+node_modules/
+coverage/
+.DS_Store
+Thumbs.db
