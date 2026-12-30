@@ -14,13 +14,20 @@ function app() {
     });
     return elements.get(id);
   }
-  const storage = new Map();
+  const storage = new Map(), session = new Map();
   const location = { pathname: '/budget/', search: '', hash: '', protocol: 'https:', origin: 'https://example.test', href: 'https://example.test/budget/', reload() { this.reloaded = true; } };
   const context = vm.createContext({
     console, URL, URLSearchParams, AbortController, Date, Math, Promise, Set,
     navigator: { language: 'en', onLine: true }, location,
     history: { replaceState(_a, _b, url) { location.replaced = url; } },
     localStorage: { getItem: k => storage.get(k) ?? null, setItem: (k, v) => storage.set(k, v), removeItem: k => storage.delete(k) },
+    sessionStorage: { getItem: k => session.get(k) ?? null, setItem: (k, v) => session.set(k, v), removeItem: k => session.delete(k) },
+    MessageChannel: class {
+      constructor() {
+        this.port1 = { close() {} };
+        this.port2 = { close() {}, postMessage: value => this.port1.onmessage({ data: value }) };
+      }
+    },
     document: { getElementById: element, documentElement: {}, addEventListener() {} },
     crypto: { randomUUID: () => 'operation-1' },
     setTimeout: () => 1, clearTimeout() {}, confirm: () => true,
@@ -34,9 +41,9 @@ function app() {
   vm.runInContext(readFileSync(path.join(__dirname, '../insights.js'), 'utf8'), context);
   const source = readFileSync(path.join(__dirname, '../app.js'), 'utf8');
   // Expose closure actions to the harness without changing the shipped application.
-  vm.runInContext(source.replace(/  boot\(\);\n\}\)\(\);\s*$/, '  window.actions = { save, flushQueue, removeItem, openSettings, renderStats, loadDay, loadMonth, loadAll, createMonth };\n})();'), context);
+  vm.runInContext(source.replace(/  boot\(\);\n\}\)\(\);\s*$/, '  window.actions = { save, flushQueue, removeItem, openSettings, renderStats, loadDay, loadMonth, loadAll, createMonth, updateApplication, restoreUpdateView };\n})();'), context);
   context.__bz.S.cfg = { url: 'https://backend.test/exec', token: 'test', who: 'Tester' };
-  return { context, S: context.__bz.S, actions: context.actions, element, storage, location };
+  return { context, S: context.__bz.S, actions: context.actions, element, storage, session, location };
 }
 function response(data) { return { text: async () => JSON.stringify(data) }; }
 function day(amount = 0) { return { expense: { items: amount ? [{ amount, i: 0 }] : [] }, income: { items: [] } }; }
@@ -257,4 +264,94 @@ test('invalid limits cannot replace a saved budget', () => {
     assert.equal(S.budgets[ym], 1000);
     assert.match(element('toast').innerHTML, /Enter a limit/);
   }
+});
+
+
+function mockUpdate(context, { ok = true, check, beforeReply } = {}) {
+  const calls = [];
+  const worker = {
+    state: 'activated',
+    addEventListener() {}, removeEventListener() {},
+    postMessage(message, ports) {
+      calls.push(message.type);
+      if (beforeReply) beforeReply();
+      ports[0].postMessage({ ok });
+    }
+  };
+  context.navigator.serviceWorker = { ready: Promise.resolve({
+    active: worker,
+    async update() { calls.push('check'); if (check) await check(); }
+  }) };
+  return calls;
+}
+test('app refresh preserves setup, pending queue, current amount and note', async () => {
+  const { context, S, actions, storage, session, location } = app();
+  S.expr = '25+7'; S.note = 'Lunch'; S.date = '2026-01-02';
+  pending(S);
+  storage.set('bz.cfg', JSON.stringify(S.cfg));
+  storage.set('bz.queue', JSON.stringify(S.queue));
+  const before = [...storage];
+  const calls = mockUpdate(context);
+  await actions.updateApplication();
+  assert.deepEqual(calls, ['check', 'BZ_REFRESH_SHELL']);
+  assert.equal(location.reloaded, true);
+  assert.deepEqual([...storage], before);
+  const draft = JSON.parse(session.get('bz.update-view'));
+  assert.equal(draft.expr, '25+7');
+  assert.equal(draft.note, 'Lunch');
+  assert.equal(draft.date, '2026-01-02');
+  assert.equal(draft.token, undefined);
+  assert.equal(draft.cfg, undefined);
+  S.expr = ''; S.note = '';
+  actions.restoreUpdateView();
+  assert.equal(S.expr, '25+7');
+  assert.equal(S.note, 'Lunch');
+  assert.equal(session.has('bz.update-view'), false);
+  assert.equal(S.queue.length, 1);
+});
+test('failed shell refresh does not reload or change saved data', async () => {
+  const { context, S, actions, storage, session, location, element } = app();
+  S.expr = '17'; storage.set('bz.cfg', 'saved');
+  mockUpdate(context, { ok: false });
+  await actions.updateApplication();
+  assert.equal(location.reloaded, undefined);
+  assert.equal(S.expr, '17');
+  assert.equal(storage.get('bz.cfg'), 'saved');
+  assert.equal(session.size, 0);
+  assert.match(element('toast').innerHTML, /Update failed/);
+});
+test('offline and active transactions prevent application reload', async () => {
+  const { context, S, actions, location } = app();
+  const calls = mockUpdate(context);
+  context.navigator.onLine = false;
+  await actions.updateApplication();
+  context.navigator.onLine = true; S.busy = true;
+  await actions.updateApplication();
+  assert.deepEqual(calls, []);
+  assert.equal(location.reloaded, undefined);
+  S.busy = false;
+  mockUpdate(context, { beforeReply: () => { S.busy = true; } });
+  await actions.updateApplication();
+  assert.equal(location.reloaded, undefined);
+});
+test('app refresh does not discard an edited monthly budget', async () => {
+  const { context, S, actions, element, location } = app();
+  S.tab = 'stats'; S.sv = 'overview';
+  element('budgetInput').value = '1234';
+  const calls = mockUpdate(context);
+  await actions.updateApplication();
+  assert.deepEqual(calls, []);
+  assert.equal(location.reloaded, undefined);
+  assert.match(element('toast').innerHTML, /Save the monthly limit/);
+});
+test('repeated taps do not start concurrent refreshes', async () => {
+  const { context, actions, location } = app();
+  let release;
+  const calls = mockUpdate(context, { check: () => new Promise(resolve => { release = resolve; }) });
+  const first = actions.updateApplication();
+  await actions.updateApplication();
+  while (!release) await Promise.resolve();
+  release(); await first;
+  assert.deepEqual(calls, ['check', 'BZ_REFRESH_SHELL']);
+  assert.equal(location.reloaded, true);
 });

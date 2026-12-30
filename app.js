@@ -27,6 +27,7 @@
       err_stale: 'Tabelul s-a schimbat între timp. Reîncarc.', err_complex_formula: 'Celula conține o formulă complexă, șterge-o direct în Google Sheets.',
       err_generic: 'Ceva n-a mers. Încearcă din nou.', offline_delete: 'Ai nevoie de internet pentru a șterge.',
       retry: 'Reîncearcă', stale_data: 'Date salvate pe telefon, fără internet.', ver: 'Versiune',
+      update_app: 'Actualizează aplicația', updating_app: 'Se actualizează…', update_offline: 'Ai nevoie de internet pentru actualizare.', update_busy: 'O operațiune este în curs. Încearcă din nou după finalizare.', update_failed: 'Actualizarea nu a reușit. Datele tale au rămas salvate.', update_budget: 'Salvează mai întâi limita lunară pe care o editezi.',
       invalid_expr: 'Verifică suma', today_label: 'Azi', eur: 'EUR'
     },
     en: {
@@ -53,6 +54,7 @@
       err_stale: 'The sheet changed in the meantime. Reloading.', err_complex_formula: 'That cell holds a complex formula, delete it in Google Sheets.',
       err_generic: 'Something went wrong. Try again.', offline_delete: 'You need internet to delete.',
       retry: 'Retry', stale_data: 'Saved on this phone, no internet.', ver: 'Version',
+      update_app: 'Update app', updating_app: 'Updating…', update_offline: 'An internet connection is needed to update.', update_busy: 'An operation is in progress. Try again when it finishes.', update_failed: 'Update failed. Your saved data is unchanged.', update_budget: 'Save the monthly limit you are editing first.',
       invalid_expr: 'Check the amount', today_label: 'Today', eur: 'EUR'
     }
   };
@@ -437,13 +439,107 @@
         <button class="btn secondary" id="testBtn">${esc(t('test'))}</button><div class="help" id="testRes" role="status"></div>
         <div style="height:8px"></div><button class="btn secondary" id="shareBtn">${esc(t('share_code'))}</button><div class="help" style="margin-top:8px">${esc(t('a2hs'))}</div></div>
       <div class="row2"><button class="btn danger" id="discBtn">${esc(t('disconnect'))}</button><button class="btn primary" id="closeBtn">${esc(t('close'))}</button></div>
-      <div class="help" style="margin-top:12px">${esc(t('ver'))} 1.0</div></div></div>`;
+      <div class="help" style="margin-top:12px">${esc(t('ver'))} 1.1</div></div></div>`;
     root.querySelector('#scrim').addEventListener('click', e => { if (e.target.id === 'scrim') closeDialog(); });
     root.querySelector('#closeBtn').onclick = () => { const w = root.querySelector('#whoIn').value.trim(); if (w) { S.cfg.who = w.slice(0, 40); LS.set('cfg', S.cfg); keepInUrl(); } closeDialog(); render(); };
     root.querySelectorAll('[data-lang]').forEach(b => b.onclick = () => { S.lang = b.dataset.lang; LS.set('lang', S.lang); document.documentElement.lang = S.lang; closeDialog(); render(); openSettings(); });
     root.querySelector('#testBtn').onclick = async () => { const el = root.querySelector('#testRes'); el.textContent = '…'; try { await api('GET', { action: 'ping' }); el.textContent = '✓ ' + t('conn_ok'); } catch (e) { el.textContent = '✕ ' + t('conn_bad'); } };
     root.querySelector('#shareBtn').onclick = async () => { const link = shareLink(); try { await navigator.clipboard.writeText(link); toast(t('copied'), 'success'); } catch (e) { window.prompt(t('share_code'), link); } };
     root.querySelector('#discBtn').onclick = () => { if (S.queue.length && !confirm('Ai ' + S.queue.length + ' sume netrimise. Sigur deconectezi?')) return; LS.del('cfg'); LS.del('days'); LS.del('queue'); LS.del('months'); LS.del('years'); LS.del('cm'); LS.del('idx'); LS.del('jsonp'); LS.del('budgets'); history.replaceState(null, '', location.pathname); location.reload(); };
+  }
+
+  // ---------- manual application update (separate from Sheets synchronization) ----------
+  let updatingApp = false;
+  const updateViewKey = 'bz.update-view';
+  function updateTimeout(promise, ms) {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('update_timeout')), ms);
+      Promise.resolve(promise).then(
+        value => { clearTimeout(timer); resolve(value); },
+        error => { clearTimeout(timer); reject(error); }
+      );
+    });
+  }
+  function waitForActivation(worker, ms = 30000) {
+    if (!worker) return Promise.reject(new Error('no_worker'));
+    return new Promise((resolve, reject) => {
+      const finish = error => {
+        clearTimeout(timer);
+        worker.removeEventListener('statechange', changed);
+        if (error) reject(error); else resolve(worker);
+      };
+      const changed = () => {
+        if (worker.state === 'activated') finish();
+        else if (worker.state === 'redundant') finish(new Error('update_install_failed'));
+      };
+      const timer = setTimeout(() => finish(new Error('activation_timeout')), ms);
+      worker.addEventListener('statechange', changed);
+      changed();
+    });
+  }
+  function refreshApplicationShell(worker, ms = 30000) {
+    return new Promise((resolve, reject) => {
+      const channel = new MessageChannel();
+      const finish = error => {
+        clearTimeout(timer);
+        channel.port1.close();
+        channel.port2.close();
+        if (error) reject(error); else resolve();
+      };
+      const timer = setTimeout(() => finish(new Error('shell_refresh_timeout')), ms);
+      channel.port1.onmessage = event => finish(event.data && event.data.ok === true ? null : new Error('shell_refresh_failed'));
+      channel.port1.onmessageerror = () => finish(new Error('shell_refresh_failed'));
+      try { worker.postMessage({ type: 'BZ_REFRESH_SHELL' }, [channel.port2]); }
+      catch (error) { finish(error); }
+    });
+  }
+  function writesInProgress() { return S.busy || S.creating || deleting.size > 0; }
+  function budgetDraftInProgress() {
+    if (S.tab !== 'stats' || S.sv !== 'overview') return false;
+    const field = document.getElementById('budgetInput');
+    return !!field && field.value.trim() !== String(S.budgets[todayIso().slice(0, 7)] || '');
+  }
+  function preserveUpdateView() {
+    const view = { tab: S.tab, kind: S.kind, expr: S.expr, note: S.note, date: S.date, month: S.month, yearSel: S.yearSel, sv: S.sv, paceCut: S.paceCut };
+    // Per-window storage avoids overwriting another tab's draft; no credentials are copied.
+    sessionStorage.setItem(updateViewKey, JSON.stringify(view));
+  }
+  function restoreUpdateView() {
+    try {
+      const raw = sessionStorage.getItem(updateViewKey);
+      sessionStorage.removeItem(updateViewKey);
+      if (!raw || !S.cfg) return;
+      const view = JSON.parse(raw);
+      if (['add','stats'].includes(view.tab)) S.tab = view.tab;
+      if (['expense','income'].includes(view.kind)) S.kind = view.kind;
+      if (typeof view.expr === 'string' && /^[0-9.+-]{0,60}$/.test(view.expr)) S.expr = view.expr;
+      if (typeof view.note === 'string') S.note = view.note.slice(0, 120);
+      if (typeof view.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(view.date)) S.date = view.date;
+      if (typeof view.month === 'string' && /^\d{4}-\d{2}$/.test(view.month)) S.month = view.month;
+      if (Number.isInteger(view.yearSel)) S.yearSel = view.yearSel;
+      if (['overview','day','month','year','total'].includes(view.sv)) S.sv = view.sv;
+      if (Number.isFinite(view.paceCut)) S.paceCut = Math.min(50, Math.max(0, view.paceCut));
+    } catch (error) { /* unavailable or invalid session storage */ }
+  }
+  async function updateApplication() {
+    if (updatingApp) return;
+    if (navigator.onLine === false) { toast(t('update_offline'), 'error'); return; }
+    if (writesInProgress()) { toast(t('update_busy'), 'error'); return; }
+    if (budgetDraftInProgress()) { toast(t('update_budget'), 'error'); return; }
+    updatingApp = true; renderHeader();
+    try {
+      if (!('serviceWorker' in navigator)) throw new Error('no_service_worker');
+      const registration = await updateTimeout(navigator.serviceWorker.ready, 12000);
+      await updateTimeout(registration.update(), 15000);
+      const worker = await waitForActivation(registration.installing || registration.waiting || registration.active);
+      await refreshApplicationShell(worker);
+      // A user could start a transaction or edit a budget while the update was downloading.
+      if (writesInProgress()) { toast(t('update_busy'), 'error'); return; }
+      if (budgetDraftInProgress()) { toast(t('update_budget'), 'error'); return; }
+      preserveUpdateView();
+      location.reload();
+    } catch (error) { toast(t('update_failed'), 'error'); }
+    finally { updatingApp = false; renderHeader(); }
   }
 
   // ---------- rendering ----------
@@ -473,7 +569,9 @@
     else { label = t('sync_ok'); cls = ''; icon = 'correct'; }
     h.innerHTML = `${markSvg}<h1>${esc(t('app'))}</h1>
       <button class="sync ${cls}" id="syncBtn" aria-label="${esc(label)}">${ico(icon, 's16')}<span>${esc(label)}</span></button>
+      <button class="btn-icon update-btn${updatingApp ? ' updating' : ''}" id="updateBtn" aria-label="${esc(t(updatingApp ? 'updating_app' : 'update_app'))}" title="${esc(t('update_app'))}" aria-busy="${updatingApp}" ${updatingApp ? 'disabled' : ''}>${ico('reset')}</button>
       <button class="btn-icon" id="setBtn" aria-label="${esc(t('settings'))}">${ico('settings')}</button>`;
+    h.querySelector('#updateBtn').onclick = updateApplication;
     h.querySelector('#setBtn').onclick = openSettings;
     h.querySelector('#syncBtn').onclick = () => { flushQueue(); if (S.tab === 'stats') loadAll(true); refreshCurrent(); };
   }
@@ -668,6 +766,7 @@
 
   // ---------- boot ----------
   function boot() {
+    restoreUpdateView();
     document.documentElement.lang = S.lang;
     if (!S.cfg && window.__auto) {
       const a = window.__auto; window.__auto = null;
@@ -676,7 +775,7 @@
     }
     keepInUrl();
     render();
-    if (S.cfg) { loadDay(S.date); flushQueue(); setTimeout(() => loadAll(), 400); }
+    if (S.cfg) { loadDay(S.date); flushQueue(); if (S.tab === 'stats' && S.sv === 'month') loadMonth(S.month); setTimeout(() => loadAll(), 400); }
   }
   // setup code can arrive in the URL (#s=BZ1.xxx) so one tap opens a ready-to-connect phone
   (function fromUrl() {
@@ -694,7 +793,7 @@
   })();
   const origRenderSetup = renderSetup;
   renderSetup = function (code, who) { origRenderSetup(code || window.__pendingCode || '', who || window.__pendingWho || ''); };
-  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
+  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
   window.__bz = { S, press, evalExpr, decodeCode, encodeCode, money };   // test hook
   boot();
 })();
