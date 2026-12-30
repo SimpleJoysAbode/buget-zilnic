@@ -1,4 +1,4 @@
-const CACHE = 'buget-v7';
+const CACHE = 'buget-v8';
 const ICONS = 'add-delete.svg alert.svg arrow-left.svg arrow-right.svg bar-chart.svg calendar.svg clock.svg close.svg cloud.svg correct.svg dollar.svg edit.svg error.svg filter.svg home.svg incorrect.svg information.svg list-view.svg pen.svg person.svg pie-chart.svg reset.svg search.svg send.svg settings.svg success.svg trash.svg wifi.svg apple-touch-icon.png icon-192.png icon-512.png icon-512-maskable.png'.split(' ').map(name => 'icons/' + name);
 const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'stats.js', 'insights.js', 'manifest.webmanifest', ...ICONS];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });

@@ -55,8 +55,48 @@ const server = http.createServer(async (req, res) => {
     const page = await context.newPage(), errors = [];
     page.on('pageerror', e => errors.push(e.message));
     await page.goto(base);
+    // Responsive entry view; no live Google Sheets writes.
+    await page.waitForSelector('#pad');
+    for (const [width, height] of [[768, 1024], [820, 1180], [1024, 768], [1180, 820], [1180, 744], [1366, 1024], [960, 600], [700, 640]]) {
+      await page.setViewportSize({ width, height });
+      const layout = await page.evaluate(() => {
+        const rect = s => document.querySelector(s).getBoundingClientRect();
+        return {
+          noOverflow: document.documentElement.scrollWidth <= innerWidth,
+          appWidth: rect('.app').width,
+          saveBottom: rect('#saveBtn').bottom,
+          navTop: rect('.nav').top,
+          keyHeight: rect('#pad button').height,
+          entryRight: rect('.entry-panel').right,
+          entryBottom: rect('.entry-panel').bottom,
+          dayLeft: rect('#daybox').left,
+          dayTop: rect('#daybox').top
+        };
+      });
+      const label = width + 'x' + height;
+      assert.ok(layout.noOverflow, label + ': horizontal overflow');
+      assert.ok(Math.abs(layout.appWidth - width) < 1, label + ': app must fill tablet width');
+      assert.ok(layout.saveBottom <= layout.navTop, label + ': save must be above navigation');
+      assert.ok(layout.keyHeight >= 44, label + ': keypad touch target');
+      if (width >= 900 && width > height && (width >= 1100 || height >= 680)) {
+        assert.ok(layout.entryRight <= layout.dayLeft, label + ': side-by-side daily transactions');
+      } else {
+        assert.ok(layout.entryBottom <= layout.dayTop, label + ': daily transactions below entry');
+      }
+    }
+    await page.locator('[data-k="7"]').click();
+    assert.equal(await page.locator('#saveBtn').isEnabled(), true);
+    await page.locator('[data-k="clear"]').click();
+    assert.equal(await page.locator('#saveBtn').isEnabled(), false);
+    await page.setViewportSize({ width: 390, height: 844 });
     await page.locator('[data-tab="stats"]').click();
     await page.waitForSelector('.pulse-hero');
+    for (const [width, height] of [[768, 1024], [1180, 820]]) {
+      await page.setViewportSize({ width, height });
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'tablet overview overflow');
+      assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.overview-grid')).gridTemplateColumns.split(' ').length), 2);
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
     assert.equal(await page.locator('.heat-day').count(), 30);
     assert.equal(await page.locator('.spike-list button').count(), 1);
     await page.locator('#budgetInput').fill('3000,50');

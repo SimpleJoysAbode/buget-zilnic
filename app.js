@@ -481,8 +481,10 @@
   // ----- Add view -----
   function renderAdd() {
     const main = document.getElementById('main'); if (!main) return;
+    main.className = 'add-view';
     const isToday = S.date === todayIso(), isYest = S.date === addDays(todayIso(), -1);
     main.innerHTML = `
+      <div class="entry-panel"><div class="entry-fields">
       <div class="seg" role="tablist">
         <button role="tab" data-kind="expense" aria-selected="${S.kind === 'expense'}">${esc(t('expense'))}</button>
         <button role="tab" data-kind="income" aria-selected="${S.kind === 'income'}">${esc(t('income'))}</button>
@@ -495,6 +497,7 @@
       <div class="chips"><button class="chip" data-quick="0" aria-pressed="${isToday}">${esc(t('today'))}</button><button class="chip" data-quick="-1" aria-pressed="${isYest}">${esc(t('yesterday'))}</button></div>
       <div class="amount" id="amount"></div>
       <input class="note" id="noteIn" placeholder="${esc(t('notePh'))}" value="${esc(S.note)}" maxlength="120" autocomplete="off" enterkeyhint="done">
+      </div><div class="entry-actions">
       <div class="pad" id="pad">
         ${['7', '8', '9', 'back', '4', '5', '6', '+', '1', '2', '3', '-', '.', '0', '00', 'clear'].map(k => {
           const lab = { back: '⌫', '+': '+', '-': '−', '.': ',', clear: 'C' }[k] || k;
@@ -503,6 +506,7 @@
           return `<button class="${cls}" data-k="${k}" aria-label="${al}">${lab}</button>`; }).join('')}
       </div>
       <button class="btn primary" id="saveBtn"></button>
+      </div></div>
       <section class="daybox" id="daybox"></section>`;
     main.querySelectorAll('[role="tab"][data-kind]').forEach(b => b.onclick = () => { S.kind = b.dataset.kind; renderAdd(); });
     main.querySelectorAll('[data-k]').forEach(b => b.addEventListener('click', () => press(b.dataset.k)));
@@ -575,6 +579,7 @@
   const statsCtx = () => ({ lang: S.lang, esc, money, eur, ico, today: todayIso(), rate: allData().rate || null, fmtDay: fmtShort, fmtMonth, monthName, monthShort: ym => monthName(ym).slice(0, 3).replace('.', '') });
   function renderStats() {
     const main = document.getElementById('main'); if (!main) return;
+    main.className = 'stats-view';
     const X = statsCtx(), B = window.BZStats.build(X), T = B.T, P = window.BZStats.prep(allData());
     const views = [['overview', T.overview], ['day', T.day], ['month', T.month], ['year', T.year], ['total', T.total]];
     const seg = `<div class="seg stats-seg" role="tablist" aria-label="Statistici">${views.map(([k, l]) => `<button role="tab" data-sv="${k}" aria-selected="${S.sv === k}">${esc(l)}</button>`).join('')}</div>`;
@@ -600,7 +605,7 @@
     } else if (S.sv === 'year') body = B.year({ year: S.yearSel, P });
     else body = B.total({ P });
     function missingBox(ym, can) { const mm = ym || S.date.slice(0, 7); return `<div class="note-box warn">${ico('alert')}<div>${esc(t('month_missing'))}<div style="margin-top:8px"><button class="btn secondary" id="mkBtn" data-ym="${mm}" ${S.creating ? 'disabled' : ''}>${esc(S.creating ? t('creating') : t('create_month'))}</button></div></div></div>`; }
-    main.innerHTML = seg + head + (S.monthStale ? `<div class="note-box">${ico('wifi')}<div>${esc(t('stale_data'))}</div></div>` : '') + body;
+    main.innerHTML = seg + head + (S.monthStale ? `<div class="note-box">${ico('wifi')}<div>${esc(t('stale_data'))}</div></div>` : '') + `<div class="stats-content ${S.sv === 'overview' ? 'overview-grid' : 'detail-grid'}">${body}</div>`;
     if (S.sv === 'overview') {
       const I = window.BZInsights.build(X), ym = X.today.slice(0, 7);
       const form = main.querySelector('#budgetForm');
